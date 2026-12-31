@@ -16,7 +16,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
@@ -63,8 +62,8 @@ jobs:
                   applicationId = "lk.venice.watch"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 10
-                  versionName = "1.9"
+                  versionCode = 11
+                  versionName = "2.0"
               }
 
               compileOptions {
@@ -1105,5 +1104,5 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete v1.9 --yes --cleanup-tag || true
-          gh release create v1.9 watch.apk --title "Sync 1.9" --notes "apk"
+          gh release delete v2.0 --yes --cleanup-tag || true
+          gh release create v2.0 watch.apk --title "Sync 2.0" --notes "apk"
