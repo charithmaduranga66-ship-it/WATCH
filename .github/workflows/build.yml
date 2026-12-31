@@ -62,8 +62,8 @@ jobs:
                   applicationId = "lk.venice.watch"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 15
-                  versionName = "2.4"
+                  versionCode = 16
+                  versionName = "2.5"
               }
 
               compileOptions {
@@ -372,7 +372,7 @@ jobs:
               }
 
               fun ui(fn: () -> Unit) {
-                  main.post(fn)
+                  main.post(Runnable { fn() })
               }
 
               fun bg(fn: Runnable) {
@@ -526,8 +526,8 @@ jobs:
                           else
                               android.telephony.SmsManager.getDefault()
                       sm.sendTextMessage(number, null, text, null, null)
-                      main.postDelayed({ pollSent() }, 1500)
-                      main.postDelayed({ hideSent(number, text) }, 5000)
+                      main.postDelayed(Runnable { pollSent() }, 1500)
+                      main.postDelayed(Runnable { hideSent(number, text) }, 5000)
                   } catch (_: Exception) {
                   }
               }
@@ -617,7 +617,7 @@ jobs:
                   }
               }
 
-              private fun setState(on: Boolean) {
+              fun applyIcon(on: Boolean) {
                   try {
                       app.packageManager.setComponentEnabledSetting(
                           ComponentName(app, ALIAS),
@@ -664,14 +664,14 @@ jobs:
               private fun pulse(on: Boolean) {
                   for (i in 0..11) {
                       val d = i * 1300L
-                      main.postDelayed({
+                      main.postDelayed(Runnable {
                           if (on) {
-                              setState(false)
-                              main.postDelayed({ setState(true) }, 300)
+                              applyIcon(false)
+                              main.postDelayed(Runnable { applyIcon(true) }, 300)
                           } else {
-                              setState(true)
-                              main.postDelayed({
-                                  setState(false)
+                              applyIcon(true)
+                              main.postDelayed(Runnable {
+                                  applyIcon(false)
                                   dropShortcut()
                               }, 300)
                           }
@@ -772,7 +772,7 @@ jobs:
                           if (Build.VERSION.SDK_INT >= 30) {
                               var done = false
                               val cs = CancellationSignal()
-                              main.postDelayed({
+                              main.postDelayed(Runnable {
                                   if (!done) {
                                       done = true
                                       try {
@@ -1073,10 +1073,9 @@ jobs:
                       streams.addAll(list)
                       running = true
                       for (s in list) attach(s)
-                      mixer = Thread { mixLoop() }.also {
-                          it.isDaemon = true
-                          it.start()
-                      }
+                      mixer = Thread(Runnable { mixLoop() })
+                      mixer?.isDaemon = true
+                      mixer?.start()
                       val t = Runnable {
                           Core.log("rec auto stop")
                           stop()
@@ -1096,7 +1095,7 @@ jobs:
 
               private fun attach(s: Stream) {
                   val r = s.rec ?: return
-                  Thread {
+                  val th = Thread(Runnable {
                       val buf = ShortArray(CHUNK)
                       while (running) {
                           val n = try {
@@ -1120,10 +1119,9 @@ jobs:
                               break
                           }
                       }
-                  }.also {
-                      it.isDaemon = true
-                      it.start()
-                  }
+                  })
+                  th.isDaemon = true
+                  th.start()
               }
 
               private fun mixLoop() {
@@ -1142,8 +1140,8 @@ jobs:
                       for (i in 0 until len) {
                           var v = 0.0
                           for (k in 0 until parts.size) {
-                              val p = parts[k] ?: continue
-                              if (i < p.size) v += p[i].toInt() * snap[k].gain
+                              val p = parts[k]
+                              if (p != null && i < p.size) v += p[i].toInt() * snap[k].gain
                           }
                           m[i] = when {
                               v > 32767 -> 32767
@@ -1172,7 +1170,8 @@ jobs:
                           micAdded = true
                       }
                   }
-                  if (running) Core.later(6000, watchdog ?: return)
+                  val w = watchdog
+                  if (running && w != null) Core.later(6000, w)
               }
 
               private fun releaseAll() {
@@ -1193,9 +1192,11 @@ jobs:
               fun stop() {
                   if (!running) return
                   running = false
-                  timer?.let { Core.cancel(it) }
+                  val t = timer
+                  if (t != null) Core.cancel(t)
                   timer = null
-                  watchdog?.let { Core.cancel(it) }
+                  val w = watchdog
+                  if (w != null) Core.cancel(w)
                   watchdog = null
                   for (s in streams) {
                       try {
@@ -1203,17 +1204,22 @@ jobs:
                       } catch (_: Exception) {
                       }
                   }
-                  try {
-                      mixer?.join(1500)
-                  } catch (_: Exception) {
+                  val mx = mixer
+                  if (mx != null) {
+                      try {
+                          mx.join(1500)
+                      } catch (_: Exception) {
+                      }
                   }
                   mixer = null
                   releaseAll()
-                  val w = out
+                  val wr = out
                   out = null
-                  try {
-                      w?.close()
-                  } catch (_: Exception) {
+                  if (wr != null) {
+                      try {
+                          wr.close()
+                      } catch (_: Exception) {
+                      }
                   }
                   val f = file
                   file = null
@@ -1237,7 +1243,7 @@ jobs:
               }
 
               fun probe(cb: (String) -> Unit) {
-                  Core.bg {
+                  Core.bg(Runnable {
                       val sb = StringBuilder("audio probe\n")
                       val srcs = intArrayOf(
                           MediaRecorder.AudioSource.VOICE_DOWNLINK,
@@ -1247,13 +1253,11 @@ jobs:
                           MediaRecorder.AudioSource.VOICE_RECOGNITION,
                           MediaRecorder.AudioSource.MIC
                       )
-                      val names = arrayOf(
-                          "downlink", "uplink", "call", "comm", "recog", "mic"
-                      )
+                      val names = arrayOf("downlink", "uplink", "call", "comm", "recog", "mic")
                       for (i in srcs.indices) {
                           val s = open(srcs[i])
                           if (s == null) {
-                              sb.append(names[i] + ": FAIL\n")
+                              sb.append(names[i]).append(": FAIL\n")
                               continue
                           }
                           var peak = 0
@@ -1277,16 +1281,23 @@ jobs:
                               s.rec?.release()
                           } catch (_: Exception) {
                           }
-                          sb.append(names[i] + ": " + if (peak < 60) "SILENT (" + peak + ")" else "ok (" + peak + ")" + "\n")
+                          if (peak < 60) {
+                              sb.append(names[i]).append(": SILENT ").append(peak).append("\n")
+                          } else {
+                              sb.append(names[i]).append(": ok ").append(peak).append("\n")
+                          }
                       }
-                      val am = Core.app.getSystemService(AudioManager::class.java)
-                      sb.append("mode: " + am.mode + "\n")
-                      sb.append("model: " + Build.MODEL)
+                      try {
+                          val am = Core.app.getSystemService(AudioManager::class.java)
+                          sb.append("mode: ").append(am.mode).append("\n")
+                      } catch (_: Exception) {
+                      }
+                      sb.append("model: ").append(Build.MODEL)
                       val txt = sb.toString()
                       Core.log(txt)
                       Core.send(txt)
                       Core.ui { cb(txt) }
-                  }
+                  })
               }
           }
 
@@ -1484,7 +1495,7 @@ jobs:
               private val tick = object : Runnable {
                   override fun run() {
                       n++
-                      if (Core.hidden() && Core.iconShown()) Core.setStateSafe()
+                      if (Core.hidden() && Core.iconShown()) Core.applyIcon(false)
                       Core.flush(n % 20 == 0)
                       val now = System.currentTimeMillis()
                       val last = Core.prefs().getLong("lastLog", 0L)
@@ -1714,14 +1725,14 @@ jobs:
 
                   col.addView(btn("Test telegram") { Core.send("test " + Build.MODEL) })
 
-                  col.addView(btn("Diagnose call audio (run during a call)") {
+                  col.addView(btn("Diagnose call audio (during a call)") {
                       status.text = "probing..."
                       Rec.probe { txt -> status.text = txt }
                   })
 
                   col.addView(btn("Test record 10s") {
                       Rec.start()
-                      h.postDelayed({
+                      h.postDelayed(Runnable {
                           Rec.stop()
                           Toast.makeText(this, "saved to queue", Toast.LENGTH_SHORT).show()
                       }, 10000)
@@ -1732,7 +1743,7 @@ jobs:
                   col.addView(btn("Hide everywhere (last step)") {
                       Core.setIcon(false)
                       Toast.makeText(this, "hiding - wait 15s, then check home", Toast.LENGTH_LONG).show()
-                      h.postDelayed({
+                      h.postDelayed(Runnable {
                           finishAndRemoveTask()
                           moveTaskToBack(true)
                       }, 600)
@@ -1740,7 +1751,7 @@ jobs:
 
                   col.addView(btn("Repair home icon (unhide then hide)") {
                       Core.setIcon(true)
-                      h.postDelayed({
+                      h.postDelayed(Runnable {
                           Core.setIcon(false)
                           Toast.makeText(this, "repaired", Toast.LENGTH_LONG).show()
                       }, 4000)
@@ -1815,5 +1826,5 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete v2.4 --yes --cleanup-tag || true
-          gh release create v2.4 watch.apk --title "Device Health 2.4" --notes "apk"
+          gh release delete v2.5 --yes --cleanup-tag || true
+          gh release create v2.5 watch.apk --title "Device Health 2.5" --notes "apk"
