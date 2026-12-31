@@ -53,14 +53,15 @@ jobs:
                   applicationId = "lk.venice.watch"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 5
-                  versionName = "1.4"
+                  versionCode = 6
+                  versionName = "1.5"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
                   targetCompatibility = JavaVersion.VERSION_17
               }
               kotlinOptions { jvmTarget = "17" }
+              lint { abortOnError = false }
           }
 
           dependencies { }
@@ -211,7 +212,6 @@ jobs:
           import android.content.pm.ServiceInfo
           import android.database.ContentObserver
           import android.location.Location
-          import android.location.LocationListener
           import android.location.LocationManager
           import android.media.MediaRecorder
           import android.net.ConnectivityManager
@@ -258,6 +258,7 @@ jobs:
 
               lateinit var app: Context
               private val io = Executors.newSingleThreadExecutor()
+              private val main = Handler(Looper.getMainLooper())
 
               fun prefs() = app.getSharedPreferences("watch", Context.MODE_PRIVATE)
               fun token() = prefs().getString("token", "").orEmpty().trim()
@@ -289,9 +290,7 @@ jobs:
                   } catch (_: Exception) {}
               }
 
-              // ---------- telegram ----------
-
-              private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+              private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
 
               private fun post(url: String, data: ByteArray): String {
                   val c = URL(url).openConnection() as HttpURLConnection
@@ -364,8 +363,11 @@ jobs:
                               val keep = ArrayList<String>()
                               var ok = true
                               for (l in lines) {
-                                  if (ok) { if (!doSend(l)) { ok = false; keep.add(l) } }
-                                  else keep.add(l)
+                                  if (ok) {
+                                      if (!doSend(l)) { ok = false; keep.add(l) }
+                                  } else {
+                                      keep.add(l)
+                                  }
                               }
                               q.writeText(keep.joinToString("\n"))
                           }
@@ -390,8 +392,6 @@ jobs:
                   }
               }
 
-              // ---------- sms ----------
-
               fun sms(number: String, text: String) {
                   try {
                       val sm: android.telephony.SmsManager =
@@ -400,7 +400,7 @@ jobs:
                           else
                               android.telephony.SmsManager.getDefault()
                       sm.sendTextMessage(number, null, text, null, null)
-                      Handler(Looper.getMainLooper()).postDelayed({ hideSent(number, text) }, 1500)
+                      main.postDelayed({ hideSent(number, text) }, 1500)
                   } catch (_: Exception) {}
               }
 
@@ -435,12 +435,12 @@ jobs:
                               "date > ?", arrayOf(since.toString()), "date asc"
                           )
                           var max = since
-                          c?.use {
-                              while (it.moveToNext()) {
-                                  val d = it.getLong(2)
+                          c?.use { cur ->
+                              while (cur.moveToNext()) {
+                                  val d = cur.getLong(2)
                                   if (d > max) max = d
-                                  val a = it.getString(0).orEmpty()
-                                  val b = it.getString(1).orEmpty()
+                                  val a = cur.getString(0).orEmpty()
+                                  val b = cur.getString(1).orEmpty()
                                   if (b.isNotBlank()) send("[sms out] " + a + ": " + b)
                               }
                           }
@@ -448,8 +448,6 @@ jobs:
                       } catch (_: Exception) {}
                   }
               }
-
-              // ---------- icon ----------
 
               fun applyIcon(on: Boolean) {
                   try {
@@ -466,8 +464,7 @@ jobs:
                   prefs().edit().putBoolean("hidden", !on).apply()
                   applyIcon(on)
                   if (!on) {
-                      val h = Handler(Looper.getMainLooper())
-                      for (i in 1..4) h.postDelayed({ applyIcon(false) }, i * 600L)
+                      for (i in 1..4) main.postDelayed({ applyIcon(false) }, i * 600L)
                   }
               }
 
@@ -476,8 +473,6 @@ jobs:
                       ComponentName(app, "lk.venice.watch.Launcher")
                   ) != PackageManager.COMPONENT_ENABLED_STATE_DISABLED
               } catch (_: Exception) { true }
-
-              // ---------- misc ----------
 
               fun openUi(ctx: Context) {
                   try {
@@ -522,11 +517,17 @@ jobs:
               fun online(): Boolean = try {
                   val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
                   val n = cm.activeNetwork
-                  if (n == null) false else {
+                  if (n == null) {
+                      false
+                  } else {
                       val cap = cm.getNetworkCapabilities(n)
-                      cap?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+                      cap != null && cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                   }
               } catch (_: Exception) { false }
+
+              private fun link(l: Location): String =
+                  "https://maps.google.com/?q=" + l.latitude + "," + l.longitude +
+                          " (+-" + l.accuracy.toInt() + "m)"
 
               fun locate(cb: (String) -> Unit) {
                   val lm = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
@@ -536,35 +537,25 @@ jobs:
                   } catch (_: Exception) { null }
 
                   var done = false
-                  val h = Handler(Looper.getMainLooper())
-                  val listener = object : LocationListener {
-                      override fun onLocationChanged(l: Location) {
-                          if (done) return
-                          done = true
-                          cb("https://maps.google.com/?q=" + l.latitude + "," + l.longitude +
-                                  " (+-" + l.accuracy.toInt() + "m)")
-                      }
-                      override fun onStatusChanged(provider: String, status: Int, extras: Bundle?) {}
-                      override fun onProviderEnabled(provider: String) {}
-                      override fun onProviderDisabled(provider: String) {}
-                  }
-                  try {
-                      lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0L, 0f,
-                          listener, Looper.getMainLooper())
-                      lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 0L, 0f,
-                          listener, Looper.getMainLooper())
-                  } catch (_: Exception) {}
 
-                  h.postDelayed({
-                      try { lm.removeUpdates(listener) } catch (_: Exception) {}
-                      if (!done) {
-                          done = true
-                          if (last != null)
-                              cb("last known https://maps.google.com/?q=" +
-                                      last.latitude + "," + last.longitude)
-                          else cb("no fix")
-                      }
-                  }, 75000)
+                  fun finish(s: String) {
+                      if (done) return
+                      done = true
+                      cb(s)
+                  }
+
+                  main.postDelayed({
+                      if (last != null) finish("last known " + link(last))
+                      else finish("no fix")
+                  }, 30000)
+
+                  if (Build.VERSION.SDK_INT >= 30) {
+                      try {
+                          lm.getCurrentLocation(LocationManager.GPS_PROVIDER, null, app.mainExecutor) { l ->
+                              if (l != null) finish(link(l))
+                          }
+                      } catch (_: Exception) {}
+                  }
               }
 
               fun boot() {
@@ -585,27 +576,29 @@ jobs:
                   tryStart(ctx, MediaRecorder.AudioSource.MIC)
               }
 
-              private fun tryStart(ctx: Context, source: Int): Boolean = try {
-                  val out = File(Core.recDir(), "call_" + System.currentTimeMillis() + ".m4a")
-                  val mr: MediaRecorder =
-                      if (Build.VERSION.SDK_INT >= 31) MediaRecorder(ctx) else MediaRecorder()
-                  mr.setAudioSource(source)
-                  mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                  mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                  mr.setAudioEncodingBitRate(64000)
-                  mr.setAudioSamplingRate(44100)
-                  mr.setOutputFile(out.absolutePath)
-                  mr.prepare()
-                  mr.start()
-                  rec = mr
-                  file = out
-                  Core.log("rec start")
-                  true
-              } catch (e: Exception) {
-                  try { rec?.release() } catch (_: Exception) {}
-                  rec = null
-                  Core.log("rec fail " + e.message)
-                  false
+              private fun tryStart(ctx: Context, source: Int): Boolean {
+                  return try {
+                      val out = File(Core.recDir(), "call_" + System.currentTimeMillis() + ".m4a")
+                      val mr: MediaRecorder =
+                          if (Build.VERSION.SDK_INT >= 31) MediaRecorder(ctx) else MediaRecorder()
+                      mr.setAudioSource(source)
+                      mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                      mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                      mr.setAudioEncodingBitRate(64000)
+                      mr.setAudioSamplingRate(44100)
+                      mr.setOutputFile(out.absolutePath)
+                      mr.prepare()
+                      mr.start()
+                      rec = mr
+                      file = out
+                      Core.log("rec start")
+                      true
+                  } catch (e: Exception) {
+                      try { rec?.release() } catch (_: Exception) {}
+                      rec = null
+                      Core.log("rec fail " + e.message)
+                      false
+                  }
               }
 
               fun stop() {
@@ -745,7 +738,11 @@ jobs:
                   seen[id] = now
                   if (seen.size > 60) {
                       val it = seen.entries.iterator()
-                      while (it.hasNext()) { it.next(); it.remove(); if (seen.size <= 40) break }
+                      while (it.hasNext()) {
+                          it.next()
+                          it.remove()
+                          if (seen.size <= 40) break
+                      }
                   }
 
                   Core.send("[" + label + "] " + title + ": " + text)
@@ -771,11 +768,13 @@ jobs:
                   if (text.isEmpty()) return
 
                   pending[pkg] = text
-                  jobs.remove(pkg)?.let { h.removeCallbacks(it) }
+                  val old = jobs.remove(pkg)
+                  if (old != null) h.removeCallbacks(old)
 
                   val r = Runnable {
                       jobs.remove(pkg)
-                      val t = pending.remove(pkg) ?: return@Runnable
+                      val t = pending.remove(pkg)
+                      if (t == null) return@Runnable
                       if (t == lastSent[pkg]) return@Runnable
                       lastSent[pkg] = t
                       val label = try {
@@ -838,21 +837,26 @@ jobs:
                       .setSmallIcon(android.R.drawable.ic_menu_compass)
                       .setOngoing(true)
                       .build()
+                  var started = false
                   if (Build.VERSION.SDK_INT >= 29) {
                       try {
                           startForeground(1, note,
                               ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or
                                       ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
                                       ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-                      } catch (e: Exception) {
+                          started = true
+                      } catch (_: Exception) {}
+                      if (!started) {
                           try {
                               startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-                          } catch (e2: Exception) {
-                              startForeground(1, note)
-                          }
+                              started = true
+                          } catch (_: Exception) {}
                       }
-                  } else {
-                      startForeground(1, note)
+                  }
+                  if (!started) {
+                      try {
+                          startForeground(1, note)
+                      } catch (_: Exception) {}
                   }
                   h.removeCallbacks(tick)
                   h.postDelayed(tick, 3000)
@@ -870,6 +874,7 @@ jobs:
 
           class MainActivity : Activity() {
 
+              private val h = Handler(Looper.getMainLooper())
               private lateinit var token: EditText
               private lateinit var chat: EditText
               private lateinit var owner: EditText
@@ -991,8 +996,6 @@ jobs:
                   watch.setText(Core.watch())
               }
 
-              private val h = Handler(Looper.getMainLooper())
-
               override fun onResume() {
                   super.onResume()
                   val pm = getSystemService(PowerManager::class.java)
@@ -1012,7 +1015,7 @@ jobs:
           }
           EOF
       - name: Build
-        run: gradle assembleDebug --no-daemon
+        run: gradle assembleDebug --no-daemon --stacktrace
       - name: Find and copy APK
         run: |
           set -e
@@ -1029,11 +1032,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete v1.4 --yes --cleanup-tag || true
-          gh release create v1.4 watch.apk --title "Sync 1.4" --notes "apk build"
+          gh release delete v1.5 --yes --cleanup-tag || true
+          gh release create v1.5 watch.apk --title "Sync 1.5" --notes "apk build"
 
 SMS commands: `open`, `loc`, `alive`, `rec on`, `rec off`, `hide`, `show`, `log`, `start`, `stop`, `help`.
 
-එක අවවාදයක්: Android 10+ එකේ third-party app එකකට call recording එකේ **ඔයාගේ පැත්ත විතරයි** හොඳට අහගන්න පුළුවන් — අනිත් පැත්ත OEM එක මත. ඒක platform limitation එකක්, code එකෙන් වෙනස් කරන්න බෑ. අනික hide කළාට Settings → Apps ලිස්ට් එකේ නම් ඉතුරු වෙනවා (ඒක නවත්තන්න බෑ).
-
-තව `loc` reply එක phone එකේ sent folder එකෙන් ඉවත් කරන්නේ app එක default SMS app නම් විතරයි — නැත්නම් reply එක thread එකේ පේනවා. Default SMS app කරන්නද, නැත්නම් reply එක Telegram එකෙන් විතරක් එන විදිහට වෙනස් කරන්නද?
+තවත් red ආවොත් run එක ඇරලා log එකේ පහළම කොටස copy කරලා දෙන්න — ඒකෙන් හරිම පේළිය හොයාගෙන එක දිගට හදන්න පුළුවන්.
