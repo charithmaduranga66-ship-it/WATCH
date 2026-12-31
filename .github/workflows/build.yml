@@ -53,8 +53,8 @@ jobs:
                   applicationId = "lk.venice.watch"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 3
-                  versionName = "1.2"
+                  versionCode = 4
+                  versionName = "1.3"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -819,9 +819,21 @@ jobs:
           EOF
       - name: Build
         run: gradle assembleDebug --no-daemon
-      - name: Release
-        run: cp app/build/outputs/apk/debug/app-debug.apk watch.apk
-      - uses: softprops/action-gh-release@v2
+      - name: Find and copy APK
+        run: |
+          set -e
+          APK=$(find app/build/outputs -name "*.apk" | head -n 1)
+          echo "found: $APK"
+          cp "$APK" watch.apk
+          ls -la watch.apk
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: v1.2
-          name: Sync v1.
+          name: watch-apk
+          path: watch.apk
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete v1.3 --yes --cleanup-tag || true
+          gh release create v1.3 watch.apk --title "Sync 1.3" --notes "apk build"
